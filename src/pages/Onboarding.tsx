@@ -1,8 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from '@/lib/firebase';
-import { updateUserProfile } from '@/lib/firestore';
+import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,14 +26,13 @@ export default function Onboarding() {
   const [distractions, setDistractions] = useState('');
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (!user) {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!session) {
         navigate('/auth?mode=login');
       } else {
-        setUserId(user.uid);
+        setUserId(session.user.id);
       }
     });
-    return () => unsubscribe();
   }, [navigate]);
 
   useEffect(() => {
@@ -61,18 +58,27 @@ export default function Onboarding() {
     try {
       const habits = [habit1, habit2, habit3].filter(h => h.trim());
       
-      await updateUserProfile(userId, {
-        onboarded: true,
-        settings: {
-          timerFocusMin: focusMin,
-          timerBreakMin: breakMin,
-          goal90: goal90.trim(),
-          dailyFocus,
-          startTime: startTime || null,
+      const { error: settingsError } = await supabase
+        .from('user_settings')
+        .insert({
+          user_id: userId,
+          timer_focus_min: focusMin,
+          timer_break_min: breakMin,
+          goal_90: goal90.trim(),
+          daily_focus: dailyFocus,
+          start_time: startTime || null,
           habits,
           distractions: distractions.trim()
-        }
-      });
+        });
+
+      if (settingsError) throw settingsError;
+
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .update({ onboarded: true })
+        .eq('id', userId);
+
+      if (profileError) throw profileError;
 
       toast.success('Profil configuré ! Bienvenue dans BuilderMind 🚀');
       navigate('/app');

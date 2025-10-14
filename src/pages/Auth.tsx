@@ -1,15 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword,
-  signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
-  onAuthStateChanged
-} from 'firebase/auth';
-import { auth, googleProvider } from '@/lib/firebase';
-import { ensureUserProfile, getUserProfile } from '@/lib/firestore';
+import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -27,46 +18,29 @@ export default function Auth() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    // Check for redirect result on mount
-    getRedirectResult(auth)
-      .then(async (result) => {
-        if (result?.user) {
-          const profile = await ensureUserProfile(result.user);
-          toast.success('Connexion réussie !');
-          navigate(profile.onboarded ? '/app' : '/plans');
-        }
-      })
-      .catch((error) => {
-        handleAuthError(error);
-      });
-
-    // Check if already logged in
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        const profile = await getUserProfile(user.uid);
-        navigate(profile?.onboarded ? '/app' : '/plans');
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) {
+        checkProfileAndRedirect(session.user.id);
       }
     });
 
-    return () => unsubscribe();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session) {
+        checkProfileAndRedirect(session.user.id);
+      }
+    });
+
+    return () => subscription.unsubscribe();
   }, [navigate]);
 
-  const handleAuthError = (error: any) => {
-    console.error('Firebase Auth Error:', error.code, error.message);
-    
-    const errorMessages: Record<string, string> = {
-      'auth/invalid-email': 'Adresse email invalide',
-      'auth/user-disabled': 'Ce compte a été désactivé',
-      'auth/user-not-found': 'Aucun compte trouvé avec cet email',
-      'auth/wrong-password': 'Mot de passe incorrect',
-      'auth/email-already-in-use': 'Un compte existe déjà avec cet email',
-      'auth/weak-password': 'Le mot de passe doit contenir au moins 6 caractères',
-      'auth/popup-closed-by-user': 'Connexion annulée',
-      'auth/unauthorized-domain': 'Domaine non autorisé. Ajoutez ce domaine dans Firebase Console > Authentication > Settings > Authorized domains',
-      'auth/cancelled-popup-request': 'Connexion annulée'
-    };
+  const checkProfileAndRedirect = async (userId: string) => {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('onboarded')
+      .eq('id', userId)
+      .single();
 
-    toast.error(errorMessages[error.code] || `Erreur: ${error.code || 'Une erreur est survenue'}`);
+    navigate(profile?.onboarded ? '/app' : '/plans');
   };
 
   const handleEmailAuth = async (e: React.FormEvent) => {
@@ -74,17 +48,19 @@ export default function Auth() {
     setLoading(true);
 
     try {
-      const authMethod = mode === 'login' 
-        ? signInWithEmailAndPassword 
-        : createUserWithEmailAndPassword;
+      const { error, data } = mode === 'login' 
+        ? await supabase.auth.signInWithPassword({ email, password })
+        : await supabase.auth.signUp({ email, password });
 
-      const { user } = await authMethod(auth, email, password);
-      const profile = await ensureUserProfile(user);
+      if (error) throw error;
       
       toast.success(mode === 'login' ? 'Connexion réussie !' : 'Compte créé avec succès !');
-      navigate(profile.onboarded ? '/app' : '/plans');
+      
+      if (data.user) {
+        await checkProfileAndRedirect(data.user.id);
+      }
     } catch (error: any) {
-      handleAuthError(error);
+      toast.error(error.message || 'Une erreur est survenue');
     } finally {
       setLoading(false);
     }
@@ -93,20 +69,16 @@ export default function Auth() {
   const handleGoogleAuth = async () => {
     setLoading(true);
     try {
-      try {
-        const { user } = await signInWithPopup(auth, googleProvider);
-        const profile = await ensureUserProfile(user);
-        toast.success('Connexion réussie !');
-        navigate(profile.onboarded ? '/app' : '/plans');
-      } catch (popupError: any) {
-        if (popupError.code === 'auth/popup-blocked' || popupError.code === 'auth/cancelled-popup-request') {
-          await signInWithRedirect(auth, googleProvider);
-        } else {
-          throw popupError;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin + '/auth'
         }
-      }
+      });
+      
+      if (error) throw error;
     } catch (error: any) {
-      handleAuthError(error);
+      toast.error(error.message || 'Une erreur est survenue');
       setLoading(false);
     }
   };

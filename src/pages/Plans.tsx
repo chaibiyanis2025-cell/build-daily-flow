@@ -1,8 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from '@/lib/firebase';
-import { updateUserProfile } from '@/lib/firestore';
+import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { Check, Zap } from 'lucide-react';
@@ -13,14 +11,13 @@ export default function Plans() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (!user) {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!session) {
         navigate('/auth?mode=login');
       } else {
-        setUserId(user.uid);
+        setUserId(session.user.id);
       }
     });
-    return () => unsubscribe();
   }, [navigate]);
 
   const handleChoosePlan = async () => {
@@ -28,7 +25,12 @@ export default function Plans() {
     
     setLoading(true);
     try {
-      await updateUserProfile(userId, { plan: 'free' });
+      const { error } = await supabase
+        .from('profiles')
+        .update({ plan: 'free' })
+        .eq('id', userId);
+
+      if (error) throw error;
       toast.success('Plan Free activé !');
       navigate('/onboarding');
     } catch (error) {

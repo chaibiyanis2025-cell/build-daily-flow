@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { signOut, onAuthStateChanged } from 'firebase/auth';
-import { auth } from '@/lib/firebase';
-import { getUserProfile } from '@/lib/firestore';
-import type { UserProfile } from '@/lib/firestore';
+import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import Timer from '@/components/Timer';
 import OneThing from '@/components/OneThing';
@@ -12,34 +9,80 @@ import Stats from '@/components/Stats';
 import { Zap, LogOut, CreditCard } from 'lucide-react';
 import { toast } from 'sonner';
 
+interface UserSettings {
+  timer_focus_min: number;
+  timer_break_min: number;
+  goal_90: string | null;
+  daily_focus: number;
+  start_time: string | null;
+  habits: string[];
+  distractions: string | null;
+}
+
+interface UserProfile {
+  id: string;
+  settings: UserSettings | null;
+}
+
 export default function AppPage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        navigate('/auth');
-        return;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) {
+        loadProfile(session.user.id);
       }
-
-      const userProfile = await getUserProfile(user.uid);
-      if (!userProfile?.onboarded) {
-        navigate('/onboarding');
-        return;
-      }
-
-      setProfile(userProfile);
-      setLoading(false);
     });
 
-    return () => unsubscribe();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
+        navigate('/auth');
+      } else {
+        loadProfile(session.user.id);
+      }
+    });
+
+    return () => subscription.unsubscribe();
   }, [navigate]);
+
+  const loadProfile = async (userId: string) => {
+    const { data: profileData } = await supabase
+      .from('profiles')
+      .select('id, onboarded')
+      .eq('id', userId)
+      .single();
+
+    if (!profileData?.onboarded) {
+      navigate('/onboarding');
+      return;
+    }
+
+    const { data: settings } = await supabase
+      .from('user_settings')
+      .select('*')
+      .eq('user_id', userId)
+      .single();
+
+    setProfile({
+      id: userId,
+      settings: settings ? {
+        timer_focus_min: settings.timer_focus_min,
+        timer_break_min: settings.timer_break_min,
+        goal_90: settings.goal_90,
+        daily_focus: settings.daily_focus,
+        start_time: settings.start_time,
+        habits: settings.habits || [],
+        distractions: settings.distractions
+      } : null
+    });
+    setLoading(false);
+  };
 
   const handleSignOut = async () => {
     try {
-      await signOut(auth);
+      await supabase.auth.signOut();
       toast.success('Déconnexion réussie');
       navigate('/');
     } catch (error) {
@@ -79,13 +122,13 @@ export default function AppPage() {
       <main className="container-app py-12">
         <div className="max-w-6xl mx-auto space-y-8">
           {/* Goal Banner */}
-          {profile.settings?.goal90 && (
+          {profile.settings?.goal_90 && (
             <div className="card-elegant p-6 bg-gradient-to-r from-primary/10 to-primary/5 border-primary/20">
               <div className="flex items-start gap-3">
                 <Zap className="h-5 w-5 text-primary mt-0.5 shrink-0" />
                 <div>
                   <h3 className="font-semibold mb-1">Objectif 90 jours</h3>
-                  <p className="text-muted-foreground">{profile.settings.goal90}</p>
+                  <p className="text-muted-foreground">{profile.settings.goal_90}</p>
                 </div>
               </div>
             </div>
@@ -97,19 +140,19 @@ export default function AppPage() {
               {/* Timer */}
               <div className="card-elegant p-8">
                 <Timer
-                  focusMin={profile.settings?.timerFocusMin || 25}
-                  breakMin={profile.settings?.timerBreakMin || 5}
-                  userId={profile.uid}
+                  focusMin={profile.settings?.timer_focus_min || 25}
+                  breakMin={profile.settings?.timer_break_min || 5}
+                  userId={profile.id}
                 />
               </div>
 
               {/* One Thing */}
-              <OneThing userId={profile.uid} />
+              <OneThing userId={profile.id} />
 
               {/* Habits */}
               {profile.settings?.habits && profile.settings.habits.length > 0 && (
                 <Habits
-                  userId={profile.uid}
+                  userId={profile.id}
                   habitNames={profile.settings.habits}
                 />
               )}
@@ -117,7 +160,7 @@ export default function AppPage() {
 
             {/* Sidebar */}
             <div className="space-y-6 lg:sticky lg:top-24 h-fit">
-              <Stats userId={profile.uid} />
+              <Stats userId={profile.id} />
 
               {profile.settings?.distractions && (
                 <div className="card-elegant p-6 space-y-3">
@@ -128,18 +171,18 @@ export default function AppPage() {
                 </div>
               )}
 
-              {profile.settings?.dailyFocus && (
+              {profile.settings?.daily_focus && (
                 <div className="card-elegant p-6 space-y-3">
                   <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
                     Objectif quotidien
                   </h3>
                   <div className="flex items-baseline gap-2">
-                    <span className="text-3xl font-bold">{profile.settings.dailyFocus}</span>
+                    <span className="text-3xl font-bold">{profile.settings.daily_focus}</span>
                     <span className="text-muted-foreground">minutes</span>
                   </div>
-                  {profile.settings.startTime && (
+                  {profile.settings.start_time && (
                     <p className="text-sm text-muted-foreground">
-                      Démarrage à {profile.settings.startTime}
+                      Démarrage à {profile.settings.start_time}
                     </p>
                   )}
                 </div>
