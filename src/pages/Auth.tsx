@@ -52,6 +52,8 @@ export default function Auth() {
   }, [navigate]);
 
   const handleAuthError = (error: any) => {
+    console.error('Firebase Auth Error:', error.code, error.message);
+    
     const errorMessages: Record<string, string> = {
       'auth/invalid-email': 'Adresse email invalide',
       'auth/user-disabled': 'Ce compte a été désactivé',
@@ -60,11 +62,11 @@ export default function Auth() {
       'auth/email-already-in-use': 'Un compte existe déjà avec cet email',
       'auth/weak-password': 'Le mot de passe doit contenir au moins 6 caractères',
       'auth/popup-closed-by-user': 'Connexion annulée',
-      'auth/unauthorized-domain': 'Domaine non autorisé. Configurez Firebase.',
+      'auth/unauthorized-domain': 'Domaine non autorisé. Ajoutez ce domaine dans Firebase Console > Authentication > Settings > Authorized domains',
       'auth/cancelled-popup-request': 'Connexion annulée'
     };
 
-    toast.error(errorMessages[error.code] || 'Une erreur est survenue');
+    toast.error(errorMessages[error.code] || `Erreur: ${error.code || 'Une erreur est survenue'}`);
   };
 
   const handleEmailAuth = async (e: React.FormEvent) => {
